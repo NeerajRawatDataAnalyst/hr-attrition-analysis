@@ -1,0 +1,148 @@
+// =====================================================================
+// HR Attrition Analysis — DAX measure library
+// Model: Employees, DimDepartment, DimDate
+//   DimDate[Date] 1 → * Employees[HireDate]         (ACTIVE)
+//   DimDate[Date] 1 → * Employees[TerminationDate]  (INACTIVE)
+// =====================================================================
+
+// ---------- Date table (calculated table, mark as Date Table) ----------
+DimDate =
+VAR _cal = CALENDAR ( DATE ( 2016, 1, 1 ), DATE ( 2026, 12, 31 ) )
+RETURN
+    ADDCOLUMNS (
+        _cal,
+        "Year", YEAR ( [Date] ),
+        "Quarter", "Q" & QUARTER ( [Date] ),
+        "Month No", MONTH ( [Date] ),
+        "Month", FORMAT ( [Date], "MMM" ),
+        "Year-Month", FORMAT ( [Date], "YYYY-MM" ),
+        "Month Start", DATE ( YEAR ( [Date] ), MONTH ( [Date] ), 1 )
+    )
+
+// ---------- Headcount (semi-additive: as of last date in context) ----------
+Active Headcount =
+VAR _d = MAX ( DimDate[Date] )
+RETURN
+    CALCULATE (
+        COUNTROWS (
+            FILTER (
+                Employees,
+                Employees[HireDate] <= _d
+                    && ( ISBLANK ( Employees[TerminationDate] ) || Employees[TerminationDate] > _d )
+            )
+        ),
+        REMOVEFILTERS ( DimDate )
+    )
+
+Headcount PY =
+CALCULATE ( [Active Headcount], DATEADD ( DimDate[Date], -1, YEAR ) )
+
+Headcount Change % = DIVIDE ( [Active Headcount] - [Headcount PY], [Headcount PY] )
+
+// ---------- Flows ----------
+Hires = COUNTROWS ( Employees )                       // uses active HireDate relationship
+
+Leavers =
+CALCULATE (
+    COUNTROWS ( Employees ),
+    USERELATIONSHIP ( Employees[TerminationDate], DimDate[Date] )
+)
+
+Voluntary Leavers =
+CALCULATE ( [Leavers], Employees[AttritionType] = "Voluntary" )
+
+Voluntary Share % = DIVIDE ( [Voluntary Leavers], [Leavers] )
+
+Net Change = [Hires] - [Leavers]
+
+// ---------- Rolling 12-month attrition ----------
+Leavers R12M =
+CALCULATE (
+    [Leavers],
+    DATESINPERIOD ( DimDate[Date], MAX ( DimDate[Date] ), -12, MONTH )
+)
+
+Avg Headcount R12M =
+VAR _end = MAX ( DimDate[Date] )
+VAR _months =
+    CALCULATETABLE (
+        VALUES ( DimDate[Month Start] ),
+        DATESINPERIOD ( DimDate[Date], _end, -12, MONTH )
+    )
+RETURN
+    AVERAGEX (
+        _months,
+        VAR _m = DimDate[Month Start]
+        RETURN
+            CALCULATE ( [Active Headcount], REMOVEFILTERS ( DimDate ), DimDate[Month Start] = _m )
+    )
+
+Attrition Rate R12M = DIVIDE ( [Leavers R12M], [Avg Headcount R12M] )
+
+Attrition Rate R12M PY =
+CALCULATE ( [Attrition Rate R12M], DATEADD ( DimDate[Date], -1, YEAR ) )
+
+// ---------- Driver analysis (rate within population, ignores date slicer) ----------
+Population = CALCULATE ( COUNTROWS ( Employees ), REMOVEFILTERS ( DimDate ) )
+
+Population Leavers =
+CALCULATE ( COUNTROWS ( Employees ), Employees[IsLeaver] = TRUE (), REMOVEFILTERS ( DimDate ) )
+
+Attrition % (Population) = DIVIDE ( [Population Leavers], [Population] )
+
+Attrition % vs Company =
+[Attrition % (Population)]
+    - CALCULATE ( [Attrition % (Population)], REMOVEFILTERS ( Employees ) )
+
+// ---------- Tenure ----------
+Avg Tenure (Active, yrs) =
+VAR _d = MAX ( DimDate[Date] )
+RETURN
+    CALCULATE (
+        AVERAGEX (
+            FILTER (
+                Employees,
+                Employees[HireDate] <= _d
+                    && ( ISBLANK ( Employees[TerminationDate] ) || Employees[TerminationDate] > _d )
+            ),
+            DIVIDE ( INT ( _d - Employees[HireDate] ), 365.25 )
+        ),
+        REMOVEFILTERS ( DimDate )
+    )
+
+Early Attrition % =
+VAR _early =
+    CALCULATE (
+        COUNTROWS ( Employees ),
+        Employees[TenureAtExitDays] < 365,
+        USERELATIONSHIP ( Employees[TerminationDate], DimDate[Date] )
+    )
+RETURN DIVIDE ( _early, [Leavers] )
+
+// ---------- Compensation & engagement ----------
+Avg Monthly Salary = AVERAGE ( Employees[MonthlySalaryINR] )
+
+Avg Job Satisfaction = AVERAGE ( Employees[JobSatisfaction] )
+
+Overtime Share % =
+DIVIDE ( CALCULATE ( COUNTROWS ( Employees ), Employees[OverTime] = "Yes" ), COUNTROWS ( Employees ) )
+
+// ---------- Formatting ----------
+Attrition Colour =
+SWITCH (
+    TRUE (),
+    [Attrition % (Population)] > 0.30, "#D64550",
+    [Attrition % (Population)] > 0.22, "#E66C37",
+    "#744EC2"
+)
+
+Attrition Trend Label =
+VAR _cur = [Attrition Rate R12M]
+VAR _py = [Attrition Rate R12M PY]
+RETURN
+    IF ( _cur > _py, "▲ ", "▼ " ) & FORMAT ( ABS ( _cur - _py ), "0.0%" ) & " pts vs PY"
+
+// ---------- Row-Level Security ----------
+// Role "HR Business Partner" on DimDepartment, with mapping table HRBPDepartment(UserEmail, Department):
+//   [Department] IN CALCULATETABLE ( VALUES ( HRBPDepartment[Department] ),
+//                                    HRBPDepartment[UserEmail] = USERPRINCIPALNAME () )
