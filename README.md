@@ -15,7 +15,7 @@ A people-analytics report that measures **headcount and rolling 12-month attriti
 |---|---|
 | **Project Name** | HR Attrition Analysis |
 | **Tools / Technologies** | Power BI Desktop, Power BI Service, DAX, Power Query (M), Data Modelling, CSV / Excel, Git |
-| **Role** | Power BI Developer |
+| **Role** | BI Architect · Semantic Modelling & Power BI Development |
 | **Domain** | Human Resources / People Analytics |
 | **Data** | 1,205 employee records · 7 departments · 5 locations · 20 attributes · Jan 2024 – Nov 2026 |
 
@@ -150,3 +150,6 @@ hr-attrition-analysis/
 3. Create `DimDate` and the measures from `dax/measures.dax`. Make the `TerminationDate` relationship **inactive**.
 
 > **Note:** The dataset is synthetic and was generated for portfolio purposes. It contains no real employee data.
+
+---
+<sub>Part of the <a href="https://github.com/NeerajRawatDataAnalyst">Neeraj Rawat — Data & AI Architecture portfolio</a> (BI & Semantic Modelling track).</sub>
